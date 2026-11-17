@@ -68,7 +68,7 @@ try {
   }
   const usage = await run([], home, 30000)
   if (usage.code === 0) throw new Error('a missing command should fail')
-  if (!/version, pubkey, or pull/.test(usage.stderr)) {
+  if (!/version, pubkey, pull, or allowance/.test(usage.stderr)) {
     throw new Error(`unexpected usage stderr: ${usage.stderr.trim()}`)
   }
   if (process.env.ZAPPI_ALLOWANCE_SPENDER_SMOKE_SPARK === '0') {

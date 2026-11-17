@@ -47,9 +47,15 @@ zappi-allowance-spender pull \
   --token-identifier <64 hex chars> \
   --receiver-public-key <66 hex chars> \
   --amount <token units>
+zappi-allowance-spender allowance --spark-address <spark address>
+zappi-allowance-spender allowance \
+  --spark-address <spark address> \
+  --allowance-id <32 hex chars>
 ```
 
 `pubkey` creates the spender the first time and prints the 33-byte public key. `pull` spends an allowance that key already holds. Amount is a whole number of token units. `pull` prints a transaction id.
+
+`allowance` reads the USDB grant for that Spark address and this spender. `--allowance-id` is optional. Without it, the command reads the latest grant, including a revoked one. It prints two lines and does not create, revoke, pull, or pay. The first line says what is left, or that the allowance is off. The second line is JSON.
 
 The seal lives in `~/.zappi-allowance-spender` (`phrase.enc` and `unwrap.key`, directory mode `0700`, files mode `0600`). The binary is installed under `bin/<version>/<target>/` in that directory and does not overwrite the seal. `~/.local/bin/zappi-allowance-spender` execs that binary. Set `ZAPPI_ALLOWANCE_SPENDER_DIR` to use another directory.
 

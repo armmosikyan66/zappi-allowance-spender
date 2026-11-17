@@ -1,18 +1,27 @@
 import { SparkWallet } from '@buildonspark/spark-sdk'
+import type { AllowanceReader, AllowanceRecord } from './allowance.js'
 import type { AllowancePullWallet } from './pull.js'
 
 const ACCOUNT_NUMBER = 1
 
 type OpenedWallet = {
   getIdentityPublicKey(): Promise<string>
+  queryTokenAllowances(filter: {
+    ownerPublicKey: string
+    spenderPublicKey: string
+    tokenIdentifier: string
+    includeInactive?: boolean
+  }): Promise<AllowanceRecord[]>
   startAllowancePull(params: unknown): Promise<unknown>
   commitAllowancePull(prepared: unknown): Promise<{ txId: string }>
   cleanup?: () => Promise<void>
   cleanupConnections?: () => Promise<void>
 }
 
-function spenderNetwork(): 'MAINNET' | 'REGTEST' {
-  const value = (process.env.SPARK_NETWORK ?? '').trim().toUpperCase()
+export function spenderNetwork(
+  env: NodeJS.ProcessEnv = process.env,
+): 'MAINNET' | 'REGTEST' {
+  const value = (env.SPARK_NETWORK ?? '').trim().toUpperCase()
   if (value === '' || value === 'MAINNET') return 'MAINNET'
   if (value === 'REGTEST') return 'REGTEST'
   throw new Error('SPARK_NETWORK must be MAINNET or REGTEST.')
@@ -25,12 +34,13 @@ function spenderNetwork(): 'MAINNET' | 'REGTEST' {
 export async function withSpenderWallet<T>(
   phrase: string,
   fn: (wallet: OpenedWallet) => Promise<T>,
+  env: NodeJS.ProcessEnv = process.env,
 ): Promise<T> {
   const opened = await SparkWallet.initialize({
     mnemonicOrSeed: phrase,
     accountNumber: ACCOUNT_NUMBER,
     options: {
-      network: spenderNetwork(),
+      network: spenderNetwork(env),
       optimizationOptions: { auto: false, multiplicity: 0 },
       tokenOptimizationOptions: { enabled: false },
     },
@@ -41,6 +51,13 @@ export async function withSpenderWallet<T>(
   } finally {
     await wallet.cleanup?.()
     await wallet.cleanupConnections?.()
+  }
+}
+
+export function asAllowanceWallet(wallet: OpenedWallet): AllowanceReader {
+  return {
+    getIdentityPublicKey: () => wallet.getIdentityPublicKey(),
+    queryTokenAllowances: (filter) => wallet.queryTokenAllowances(filter),
   }
 }
 
