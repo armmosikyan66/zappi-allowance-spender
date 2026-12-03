@@ -49,6 +49,16 @@ zappi-allowance-spender pull \
   --amount <token units>
 ```
 
+An agent can pass the allowance as JSON instead of flags:
+
+```bash
+zappi-allowance-spender pull --from-json allowance.json
+echo '{"allowance_id":"...","owner_public_key":"...","token_identifier":"...","receiver_public_key":"...","amount":"10000"}' \
+  | zappi-allowance-spender pull --from-json -
+```
+
+`--from-json [file|-]` reads a JSON object from a file, or from stdin when the value is `-` or left out. Keys may be camelCase or snake_case: `allowanceId`, `ownerPublicKey`, `tokenIdentifier`, `receiverPublicKey`, and `amount` (`tokenAmount` also works). The amount is a whole number of token units, written as a string or a number. Do not combine `--from-json` with the other pull flags. `zappi-allowance-spender pull --help` lists all of this.
+
 `pubkey` creates the spender the first time and prints the 33-byte public key. `pull` spends an allowance that key already holds. Amount is a whole number of token units. `pull` prints a transaction id.
 
 The seal lives in `~/.zappi-allowance-spender` (`phrase.enc` and `unwrap.key`, directory mode `0700`, files mode `0600`). The binary is installed under `bin/<version>/<target>/` in that directory and does not overwrite the seal. `~/.local/bin/zappi-allowance-spender` execs that binary. Set `ZAPPI_ALLOWANCE_SPENDER_DIR` to use another directory.
