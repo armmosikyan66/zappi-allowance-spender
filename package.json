@@ -1,7 +1,7 @@
 {
   "name": "@zappimoney/zappi-allowance-spender",
   "version": "0.2.0",
-  "description": "Separate local program that seals its own Spark spender seed and pulls a USDB allowance. It never sees a pot phrase.",
+  "description": "Separate local program that seals its own spender seed, pulls a Spark USDB allowance, and pulls Base USDC or Plasma USDT0 with a sponsored EVM transferFrom. It never sees a pot phrase.",
   "type": "module",
   "bin": {
     "zappi-allowance-spender": "./dist/cli.js"
@@ -23,13 +23,19 @@
     "build:bin": "npm run build && node scripts/build-bin.mjs",
     "sign:release": "node scripts/sign-release.mjs",
     "smoke:bin": "node scripts/smoke-bin.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "lint": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
     "test": "npm run build && tsc -p tsconfig.test.json && node --test dist/*.test.js",
     "prepare": "npm run build",
     "prepack": "npm run build"
   },
   "dependencies": {
     "@buildonspark/spark-sdk": "0.12.1",
-    "@scure/bip39": "^1.5.4"
+    "@noble/curves": "^1.9.8",
+    "@noble/hashes": "^1.8.2",
+    "@scure/bip32": "^1.7.0",
+    "@scure/bip39": "^1.5.4",
+    "abstractionkit": "2.2.0"
   },
   "devDependencies": {
     "@types/node": "^22.13.10",
