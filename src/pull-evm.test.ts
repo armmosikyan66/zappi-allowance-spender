@@ -305,6 +305,22 @@ describe('parsePullEvmArgs and JSON', () => {
       'pull-1',
     ])
     assert.equal(parsed.amountBaseUnits, 10_000n)
+    assert.throws(
+      () =>
+        parsePullEvmArgs([
+          '--chain-id',
+          '8453',
+          '--token',
+          BASE_USDC,
+          '--owner',
+          OWNER,
+          '--recipient',
+          RECIPIENT,
+          '--amount',
+          '10000',
+        ]),
+      /Missing --idempotency-key/,
+    )
     const json = parsePullEvmJson(
       JSON.stringify({
         chain_id: 9745,
@@ -319,6 +335,19 @@ describe('parsePullEvmArgs and JSON', () => {
     assert.equal(json.chainId, 9745)
     assert.equal(json.amountBaseUnits, 7n)
     assert.equal(json.paymaster?.bundlerUrl, 'https://bundler.example')
+    assert.throws(
+      () =>
+        parsePullEvmJson(
+          JSON.stringify({
+            chainId: 8453,
+            tokenAddress: BASE_USDC,
+            ownerAddress: OWNER,
+            recipientAddress: RECIPIENT,
+            amountBaseUnits: '10000',
+          }),
+        ),
+      /Missing idempotencyKey/,
+    )
   })
 
   it('reads --from-json and documents help', async () => {
