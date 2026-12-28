@@ -48,11 +48,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-14
+          - os: macos-15
             target: darwin-arm64
             node_arch: arm64
             runtime: sea
-          - os: macos-14
+          - os: macos-15
             target: darwin-x64
             node_arch: x64
             runtime: sea
@@ -215,7 +215,7 @@ jobs:
   canary:
     name: canary — install via the live one-liner
     needs: publish
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
