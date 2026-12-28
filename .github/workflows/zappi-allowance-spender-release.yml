@@ -1,7 +1,7 @@
 # Builds, signs, and publishes zappi-allowance-spender for every desktop target.
 #
 # Trigger: push a tag named zappi-allowance-spender-v<version>
-# (for example zappi-allowance-spender-v0.2.0). The tag must match
+# (for example zappi-allowance-spender-v0.3.0). The tag must match
 # package.json. Bump the version, commit, then tag.
 #
 # Artifacts, per target:
@@ -151,6 +151,17 @@ jobs:
           test "$ver" = "$EXPECTED"
           key="$(zappi-allowance-spender pubkey | tr -d '\r')"
           printf '%s\n' "$key" | grep -Eq '^[0-9a-fA-F]{66}$'
+          json="$(zappi-allowance-spender pubkey --json | tr -d '\r')"
+          printf '%s\n' "$json" | grep -Eq '"spenderEvmAddress":"0x[0-9a-fA-F]{40}"'
+          status="$(zappi-allowance-spender status | tr -d '\r')"
+          test "$status" = "$json"
+          key2="$(zappi-allowance-spender pubkey | tr -d '\r')"
+          test "$key2" = "$key"
+          if zappi-allowance-spender pull-evm --chain-id 8453 --token 0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913 --owner 0x1111111111111111111111111111111111111111 --recipient 0x2222222222222222222222222222222222222222 --amount 1 >/tmp/pull-evm.out 2>/tmp/pull-evm.err; then
+            echo "pull-evm without --idempotency-key should fail" >&2
+            exit 1
+          fi
+          grep -q -- '--idempotency-key' /tmp/pull-evm.err
           EOF
 
       - name: Sign release artifacts

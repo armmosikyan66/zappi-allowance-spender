@@ -6,10 +6,14 @@
  *   node scripts/smoke-bin.mjs <binary> 120000
  *
  * Checks `version`, then `pubkey` (Spark wallet init, no Zappi API).
+ * Also checks `pubkey --json` and `status` print `spenderEvmAddress`,
+ * that a later `pubkey` keeps the same seal, and that `pull-evm` refuses
+ * a missing `--idempotency-key`.
  * Set ZAPPI_ALLOWANCE_SPENDER_SMOKE_SPARK=0 to skip pubkey.
  * HOME and ZAPPI_ALLOWANCE_SPENDER_DIR point at a scratch directory.
  */
 import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -68,7 +72,7 @@ try {
   }
   const usage = await run([], home, 30000)
   if (usage.code === 0) throw new Error('a missing command should fail')
-  if (!/version, pubkey, or pull/.test(usage.stderr)) {
+  if (!/version, pubkey, status, pull, or pull-evm/.test(usage.stderr)) {
     throw new Error(`unexpected usage stderr: ${usage.stderr.trim()}`)
   }
   if (process.env.ZAPPI_ALLOWANCE_SPENDER_SMOKE_SPARK === '0') {
@@ -80,7 +84,75 @@ try {
       console.error(pub.stderr)
       throw new Error(`pubkey failed (${pub.code}): ${key.slice(0, 120)}`)
     }
-    console.log(`smoke: ${pkg.version} version and pubkey ok`)
+    const sealDir = join(home, 'seal')
+    const phraseHash = createHash('sha256')
+      .update(readFileSync(join(sealDir, 'phrase.enc')))
+      .digest('hex')
+    const unwrapHash = createHash('sha256')
+      .update(readFileSync(join(sealDir, 'unwrap.key')))
+      .digest('hex')
+    const jsonPub = await run(['pubkey', '--json'], home, timeoutMs)
+    if (jsonPub.code !== 0) {
+      console.error(jsonPub.stderr)
+      throw new Error(`pubkey --json failed (${jsonPub.code})`)
+    }
+    let info
+    try {
+      info = JSON.parse(jsonPub.stdout)
+    } catch {
+      throw new Error(`pubkey --json was not JSON: ${jsonPub.stdout.trim()}`)
+    }
+    if (info.spenderPublicKey !== key) {
+      throw new Error('pubkey --json spenderPublicKey did not match pubkey')
+    }
+    if (!/^0x[0-9a-fA-F]{40}$/.test(info.spenderEvmAddress ?? '')) {
+      throw new Error(
+        `pubkey --json missing spenderEvmAddress: ${jsonPub.stdout.trim()}`,
+      )
+    }
+    const status = await run(['status'], home, timeoutMs)
+    if (status.code !== 0 || status.stdout.trim() !== jsonPub.stdout.trim()) {
+      console.error(status.stderr)
+      throw new Error(`status did not match pubkey --json: ${status.stdout.trim()}`)
+    }
+    const pubAgain = await run(['pubkey'], home, timeoutMs)
+    if (pubAgain.code !== 0 || pubAgain.stdout.trim() !== key) {
+      throw new Error('pubkey changed after status; the sealed seed did not stay')
+    }
+    const phraseHashAfter = createHash('sha256')
+      .update(readFileSync(join(sealDir, 'phrase.enc')))
+      .digest('hex')
+    const unwrapHashAfter = createHash('sha256')
+      .update(readFileSync(join(sealDir, 'unwrap.key')))
+      .digest('hex')
+    if (phraseHashAfter !== phraseHash || unwrapHashAfter !== unwrapHash) {
+      throw new Error('the sealed seed files changed after pubkey --json and status')
+    }
+    const missingKey = await run(
+      [
+        'pull-evm',
+        '--chain-id',
+        '8453',
+        '--token',
+        '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
+        '--owner',
+        '0x1111111111111111111111111111111111111111',
+        '--recipient',
+        '0x2222222222222222222222222222222222222222',
+        '--amount',
+        '1',
+      ],
+      home,
+      30000,
+    )
+    if (missingKey.code === 0 || !/--idempotency-key/.test(missingKey.stderr)) {
+      throw new Error(
+        `pull-evm without --idempotency-key should fail: ${missingKey.stderr.trim()}`,
+      )
+    }
+    console.log(
+      `smoke: ${pkg.version} version, pubkey, spenderEvmAddress, seal, and pull-evm key ok`,
+    )
   }
 } catch (error) {
   console.error(`[smoke-bin] ${error && error.message ? error.message : error}`)

@@ -5,9 +5,16 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { generateMnemonic } from '@scure/bip39'
 import { wordlist } from '@scure/bip39/wordlists/english'
+import { deriveSpenderEvmAddress } from './evm-address.js'
 import { pullAllowance, type AllowancePullInput } from './pull.js'
+import {
+  pullEvmAllowance,
+  type EvmAllowancePullInput,
+  type EvmAllowancePullResult,
+} from './pull-evm.js'
 import { readSealedPhrase, spenderDirectory, writeSealedPhrase } from './seal.js'
 import { asPullWallet, withSpenderWallet } from './wallet.js'
+import type { EvmPaymasterConfig } from './evm-submit.js'
 
 export function spenderVersion(): string {
   // scripts/build-bin.mjs replaces these two env reads in the standalone
@@ -31,15 +38,31 @@ export async function ensureSpenderPhrase(dir: string): Promise<string> {
   return phrase
 }
 
+export interface SpenderPublicInfo {
+  spenderPublicKey: string
+  spenderEvmAddress: string
+}
+
 export async function printSpenderPublicKey(
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<string> {
+  const info = await readSpenderPublicInfo(env)
+  return info.spenderPublicKey
+}
+
+export async function readSpenderPublicInfo(
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<SpenderPublicInfo> {
   const phrase = await ensureSpenderPhrase(spenderDirectory(env))
   const bytes = Buffer.from(phrase, 'utf8')
   try {
-    return await withSpenderWallet(phrase, (wallet) =>
+    const spenderPublicKey = await withSpenderWallet(phrase, (wallet) =>
       wallet.getIdentityPublicKey(),
     )
+    return {
+      spenderPublicKey,
+      spenderEvmAddress: deriveSpenderEvmAddress(phrase),
+    }
   } finally {
     bytes.fill(0)
   }
@@ -59,6 +82,23 @@ export async function pullSpenderAllowance(
       pullAllowance(asPullWallet(wallet), input),
     )
     return tx.txId
+  } finally {
+    bytes.fill(0)
+  }
+}
+
+export async function pullSpenderEvmAllowance(
+  input: EvmAllowancePullInput,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<EvmAllowancePullResult> {
+  const dir = spenderDirectory(env)
+  const phrase = await readSealedPhrase(dir)
+  if (!phrase) {
+    throw new Error('Run pubkey once so this machine has a spender key.')
+  }
+  const bytes = Buffer.from(phrase, 'utf8')
+  try {
+    return await pullEvmAllowance(phrase, input, { storeDir: dir })
   } finally {
     bytes.fill(0)
   }
@@ -216,6 +256,264 @@ export async function readPullInput(
   return parsePullJson(text)
 }
 
+export function parsePullEvmArgs(argv: string[]): EvmAllowancePullInput {
+  const read = (flags: string[]): string => {
+    for (const flag of flags) {
+      const index = argv.indexOf(flag)
+      const value = index >= 0 ? argv[index + 1] : undefined
+      if (value && !value.startsWith('--')) return value
+    }
+    throw new Error(`Missing ${flags[0]}.`)
+  }
+  const optional = (flags: string[]): string | undefined => {
+    for (const flag of flags) {
+      const index = argv.indexOf(flag)
+      const value = index >= 0 ? argv[index + 1] : undefined
+      if (value && !value.startsWith('--')) return value
+    }
+    return undefined
+  }
+  let chainId: number
+  try {
+    chainId = Number(read(['--chain-id']))
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith('Missing')) throw error
+    throw new Error('chainId must be 8453 (Base) or 9745 (Plasma).')
+  }
+  if (!Number.isInteger(chainId)) {
+    throw new Error('chainId must be 8453 (Base) or 9745 (Plasma).')
+  }
+  let amountBaseUnits: bigint
+  try {
+    amountBaseUnits = BigInt(read(['--amount', '--amount-base-units']))
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith('Missing')) throw error
+    throw new Error('Amount must be a whole number of token units.')
+  }
+  const paymaster = paymasterFromFlags(optional)
+  return {
+    chainId,
+    tokenAddress: read(['--token', '--token-address']),
+    ownerAddress: read(['--owner', '--owner-address']),
+    recipientAddress: read(['--recipient', '--recipient-address']),
+    amountBaseUnits,
+    idempotencyKey: read(['--idempotency-key']),
+    paymaster,
+  }
+}
+
+const PULL_EVM_JSON_ALIASES: Record<
+  keyof Omit<EvmAllowancePullInput, 'paymaster'>,
+  string[]
+> = {
+  chainId: ['chainId', 'chain_id'],
+  tokenAddress: ['tokenAddress', 'token_address', 'token'],
+  ownerAddress: [
+    'ownerAddress',
+    'owner_address',
+    'ownerEvmAddress',
+    'owner_evm_address',
+    'owner',
+  ],
+  recipientAddress: [
+    'recipientAddress',
+    'recipient_address',
+    'recipientEvmAddress',
+    'recipient_evm_address',
+    'recipient',
+  ],
+  amountBaseUnits: [
+    'amountBaseUnits',
+    'amount_base_units',
+    'amount',
+    'tokenAmount',
+    'token_amount',
+  ],
+  idempotencyKey: ['idempotencyKey', 'idempotency_key'],
+}
+
+export const PULL_EVM_HELP = `Usage:
+  zappi-allowance-spender pull-evm \\
+    --chain-id <8453|9745> \\
+    --token <usdc-or-usdt0> \\
+    --owner <0x address> \\
+    --recipient <0x address> \\
+    --amount <base units> \\
+    --idempotency-key <key>
+  zappi-allowance-spender pull-evm --from-json [file|-]
+
+Pulls Base USDC or Plasma USDT0 with ERC-20 transferFrom from an allowance
+this machine's spender EVM address holds. Prints JSON with txHash and status.
+
+Options:
+  --from-json [file|-]  Read the pull from a JSON object instead of flags.
+                        Reads the file, or stdin when given - or no value.
+                        Cannot be combined with the other flags.
+  --rpc-url             Optional chain RPC override.
+  --bundler-url         Optional ERC-4337 bundler override.
+  --paymaster-url       Optional paymaster override.
+  --sponsorship-policy-id  Optional Candide sponsorship policy id.
+  -h, --help            Show this help.
+
+JSON keys may be camelCase or snake_case: chainId, tokenAddress, ownerAddress,
+recipientAddress, amountBaseUnits, idempotencyKey. ownerEvmAddress and
+recipientEvmAddress also work. Optional paymaster fields: rpcUrl, bundlerUrl,
+paymasterUrl, sponsorshipPolicyId.
+`
+
+export function parsePullEvmJson(text: string): EvmAllowancePullInput {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    throw new Error('The EVM pull JSON is not valid.')
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('The EVM pull JSON must be an object.')
+  }
+  const object = parsed as Record<string, unknown>
+  const chainRaw = pickAlias(object, PULL_EVM_JSON_ALIASES.chainId, 'chainId')
+  const chainId =
+    typeof chainRaw === 'number'
+      ? chainRaw
+      : typeof chainRaw === 'string' && /^\d+$/.test(chainRaw.trim())
+        ? Number(chainRaw.trim())
+        : NaN
+  if (!Number.isInteger(chainId)) {
+    throw new Error('chainId must be 8453 (Base) or 9745 (Plasma).')
+  }
+  return {
+    chainId,
+    tokenAddress: jsonString(
+      pickAlias(object, PULL_EVM_JSON_ALIASES.tokenAddress, 'tokenAddress'),
+      'tokenAddress',
+    ),
+    ownerAddress: jsonString(
+      pickAlias(object, PULL_EVM_JSON_ALIASES.ownerAddress, 'ownerAddress'),
+      'ownerAddress',
+    ),
+    recipientAddress: jsonString(
+      pickAlias(
+        object,
+        PULL_EVM_JSON_ALIASES.recipientAddress,
+        'recipientAddress',
+      ),
+      'recipientAddress',
+    ),
+    amountBaseUnits: jsonAmount(
+      pickAlias(
+        object,
+        PULL_EVM_JSON_ALIASES.amountBaseUnits,
+        'amountBaseUnits',
+      ),
+    ),
+    idempotencyKey: jsonString(
+      pickAlias(
+        object,
+        PULL_EVM_JSON_ALIASES.idempotencyKey,
+        'idempotencyKey',
+      ),
+      'idempotencyKey',
+    ),
+    paymaster: paymasterFromJson(object),
+  }
+}
+
+export async function readPullEvmInput(
+  argv: string[],
+  readStdinText: () => Promise<string> = readStdin,
+): Promise<EvmAllowancePullInput> {
+  const index = argv.indexOf(FROM_JSON_FLAG)
+  if (index < 0) return parsePullEvmArgs(argv)
+  const next = argv[index + 1]
+  const hasSource = next !== undefined && !next.startsWith('--')
+  const rest = argv.filter((_, i) => i !== index && !(hasSource && i === index + 1))
+  if (rest.length > 0) {
+    throw new Error('Use --from-json alone, without the other pull-evm flags.')
+  }
+  const source = hasSource ? next : '-'
+  let text: string
+  try {
+    text = source === '-' ? await readStdinText() : await readFile(source, 'utf8')
+  } catch {
+    throw new Error(
+      source === '-'
+        ? 'Could not read the EVM pull JSON from stdin.'
+        : `Could not read the EVM pull JSON file ${source}.`,
+    )
+  }
+  return parsePullEvmJson(text)
+}
+
+function pickAlias(
+  object: Record<string, unknown>,
+  aliases: string[],
+  label: string,
+): unknown {
+  const present = aliases.filter((key) => key in object)
+  if (present.length > 1) {
+    throw new Error(`Give ${present.join(' or ')} once, not both.`)
+  }
+  if (present.length === 0) {
+    throw new Error(`Missing ${label} in the JSON.`)
+  }
+  return object[present[0]!]
+}
+
+function paymasterFromFlags(
+  optional: (flags: string[]) => string | undefined,
+): EvmPaymasterConfig | undefined {
+  const paymaster: EvmPaymasterConfig = {}
+  const rpcUrl = optional(['--rpc-url'])
+  const bundlerUrl = optional(['--bundler-url'])
+  const paymasterUrl = optional(['--paymaster-url'])
+  const sponsorshipPolicyId = optional(['--sponsorship-policy-id'])
+  if (rpcUrl) paymaster.rpcUrl = rpcUrl
+  if (bundlerUrl) paymaster.bundlerUrl = bundlerUrl
+  if (paymasterUrl) paymaster.paymasterUrl = paymasterUrl
+  if (sponsorshipPolicyId) paymaster.sponsorshipPolicyId = sponsorshipPolicyId
+  return Object.keys(paymaster).length > 0 ? paymaster : undefined
+}
+
+function paymasterFromJson(
+  object: Record<string, unknown>,
+): EvmPaymasterConfig | undefined {
+  const nested =
+    object.paymaster &&
+    typeof object.paymaster === 'object' &&
+    !Array.isArray(object.paymaster)
+      ? (object.paymaster as Record<string, unknown>)
+      : object
+  const paymaster: EvmPaymasterConfig = {}
+  const rpcUrl = optionalJsonString(nested, ['rpcUrl', 'rpc_url'])
+  const bundlerUrl = optionalJsonString(nested, ['bundlerUrl', 'bundler_url'])
+  const paymasterUrl = optionalJsonString(nested, [
+    'paymasterUrl',
+    'paymaster_url',
+  ])
+  const sponsorshipPolicyId = optionalJsonString(nested, [
+    'sponsorshipPolicyId',
+    'sponsorship_policy_id',
+  ])
+  if (rpcUrl) paymaster.rpcUrl = rpcUrl
+  if (bundlerUrl) paymaster.bundlerUrl = bundlerUrl
+  if (paymasterUrl) paymaster.paymasterUrl = paymasterUrl
+  if (sponsorshipPolicyId) paymaster.sponsorshipPolicyId = sponsorshipPolicyId
+  return Object.keys(paymaster).length > 0 ? paymaster : undefined
+}
+
+function optionalJsonString(
+  object: Record<string, unknown>,
+  aliases: string[],
+): string | undefined {
+  const present = aliases.filter((key) => key in object)
+  if (present.length > 1) {
+    throw new Error(`Give ${present.join(' or ')} once, not both.`)
+  }
+  if (present.length === 0) return undefined
+  return jsonString(object[present[0]!], present[0]!)
+}
+
 async function main(argv: string[]): Promise<void> {
   const command = argv[0]
   if (command === 'version') {
@@ -223,8 +521,22 @@ async function main(argv: string[]): Promise<void> {
     return
   }
   if (command === 'pubkey') {
+    const args = argv.slice(1)
+    if (args.includes('--json')) {
+      if (args.some((arg) => arg !== '--json')) {
+        throw new Error('pubkey --json does not take other flags.')
+      }
+      const info = await readSpenderPublicInfo()
+      process.stdout.write(`${JSON.stringify(info)}\n`)
+      return
+    }
     const key = await printSpenderPublicKey()
     process.stdout.write(`${key}\n`)
+    return
+  }
+  if (command === 'status' || command === 'init') {
+    const info = await readSpenderPublicInfo()
+    process.stdout.write(`${JSON.stringify(info)}\n`)
     return
   }
   if (command === 'pull') {
@@ -237,7 +549,19 @@ async function main(argv: string[]): Promise<void> {
     process.stdout.write(`${txId}\n`)
     return
   }
-  throw new Error('Use version, pubkey, or pull with the allowance id and amount.')
+  if (command === 'pull-evm') {
+    const args = argv.slice(1)
+    if (args.includes('--help') || args.includes('-h')) {
+      process.stdout.write(PULL_EVM_HELP)
+      return
+    }
+    const result = await pullSpenderEvmAllowance(await readPullEvmInput(args))
+    process.stdout.write(`${JSON.stringify(result)}\n`)
+    return
+  }
+  throw new Error(
+    'Use version, pubkey, status, pull, or pull-evm with the allowance fields.',
+  )
 }
 
 // A Node SEA binary's argv[1] is the executable path, not cli.js.
