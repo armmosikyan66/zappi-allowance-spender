@@ -1,6 +1,6 @@
 {
   "name": "@zappimoney/zappi-allowance-spender",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Separate local program that seals its own spender seed, pulls a Spark USDB allowance, and pulls Base USDC or Plasma USDT0 with a sponsored EVM transferFrom. It never sees a pot phrase.",
   "type": "module",
   "bin": {
