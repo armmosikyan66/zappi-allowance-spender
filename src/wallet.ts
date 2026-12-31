@@ -7,6 +7,18 @@ type OpenedWallet = {
   getIdentityPublicKey(): Promise<string>
   startAllowancePull(params: unknown): Promise<unknown>
   commitAllowancePull(prepared: unknown): Promise<{ txId: string }>
+  queryTokenAllowances(filter: {
+    ownerPublicKey: string
+    spenderPublicKey?: string
+    tokenIdentifier: string
+  }): Promise<
+    Array<{
+      allowancePayload?: {
+        allowanceId?: Uint8Array | string
+        recipientAllowlist?: Array<Uint8Array | string>
+      } | null
+    }>
+  >
   cleanup?: () => Promise<void>
   cleanupConnections?: () => Promise<void>
 }
@@ -56,5 +68,12 @@ export function asPullWallet(wallet: OpenedWallet): AllowancePullWallet {
       }
     },
     commitAllowancePull: (prepared) => wallet.commitAllowancePull(prepared),
+    queryTokenAllowances: async (filter) => {
+      const spenderPublicKey = await wallet.getIdentityPublicKey()
+      return wallet.queryTokenAllowances({
+        ...filter,
+        spenderPublicKey,
+      })
+    },
   }
 }

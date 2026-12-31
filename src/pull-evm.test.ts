@@ -34,6 +34,7 @@ const BASE_PULL: EvmAllowancePullInput = {
   tokenAddress: BASE_USDC,
   ownerAddress: OWNER,
   recipientAddress: RECIPIENT,
+  allowedRecipientAddresses: [RECIPIENT],
   amountBaseUnits: 10_000n,
   idempotencyKey: 'pull-1',
 }
@@ -82,6 +83,22 @@ describe('validateEvmAllowancePull', () => {
     assert.throws(
       () => validateEvmAllowancePull({ ...BASE_PULL, idempotencyKey: '' }),
       /idempotencyKey/,
+    )
+    assert.throws(
+      () =>
+        validateEvmAllowancePull({
+          ...BASE_PULL,
+          allowedRecipientAddresses: [],
+        }),
+      /allowedRecipientAddresses/,
+    )
+    assert.throws(
+      () =>
+        validateEvmAllowancePull({
+          ...BASE_PULL,
+          recipientAddress: '0x3333333333333333333333333333333333333333',
+        }),
+      /not on the allowed payout set/,
     )
   })
 })
@@ -299,6 +316,8 @@ describe('parsePullEvmArgs and JSON', () => {
       OWNER,
       '--recipient',
       RECIPIENT,
+      '--allowed-recipient',
+      RECIPIENT,
       '--amount',
       '10000',
       '--idempotency-key',
@@ -316,6 +335,8 @@ describe('parsePullEvmArgs and JSON', () => {
           OWNER,
           '--recipient',
           RECIPIENT,
+          '--allowed-recipient',
+          RECIPIENT,
           '--amount',
           '10000',
         ]),
@@ -327,6 +348,7 @@ describe('parsePullEvmArgs and JSON', () => {
         token_address: PLASMA_USDT0,
         owner_evm_address: OWNER,
         recipient_evm_address: RECIPIENT,
+        allowed_recipient_addresses: [RECIPIENT],
         amount_base_units: '7',
         idempotency_key: 'k2',
         bundler_url: 'https://bundler.example',
@@ -343,6 +365,7 @@ describe('parsePullEvmArgs and JSON', () => {
             tokenAddress: BASE_USDC,
             ownerAddress: OWNER,
             recipientAddress: RECIPIENT,
+            allowedRecipientAddresses: [RECIPIENT],
             amountBaseUnits: '10000',
           }),
         ),
@@ -356,6 +379,7 @@ describe('parsePullEvmArgs and JSON', () => {
       tokenAddress: BASE_USDC,
       ownerAddress: OWNER,
       recipientAddress: RECIPIENT,
+      allowedRecipientAddresses: [RECIPIENT],
       amountBaseUnits: '42',
       idempotencyKey: 'from-json',
     })

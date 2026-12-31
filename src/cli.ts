@@ -149,7 +149,8 @@ export const PULL_HELP = `Usage:
   zappi-allowance-spender pull --from-json [file|-]
 
 Pulls USDB from a Spark token allowance this machine's spender key holds.
-Prints the transaction id.
+Prints the transaction id. The grant recipient list must be non-empty, and
+the receiver must be on that list. An empty list is refused.
 
 Options:
   --from-json [file|-]  Read the allowance from a JSON object instead of flags.
@@ -181,6 +182,13 @@ function jsonString(value: unknown, label: string): string {
     throw new Error(`${label} must be a string in the JSON.`)
   }
   return value.trim()
+}
+
+function jsonStringList(value: unknown, label: string): string[] {
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new Error(`${label} must be a non-empty array of strings in the JSON.`)
+  }
+  return value.map((entry, index) => jsonString(entry, `${label}[${index}]`))
 }
 
 function jsonAmount(value: unknown): bigint {
@@ -291,15 +299,36 @@ export function parsePullEvmArgs(argv: string[]): EvmAllowancePullInput {
     throw new Error('Amount must be a whole number of token units.')
   }
   const paymaster = paymasterFromFlags(optional)
+  const allowedRecipientAddresses = readRepeated(argv, [
+    '--allowed-recipient',
+    '--allowed-recipient-address',
+  ])
+  if (allowedRecipientAddresses.length === 0) {
+    throw new Error('Missing --allowed-recipient.')
+  }
   return {
     chainId,
     tokenAddress: read(['--token', '--token-address']),
     ownerAddress: read(['--owner', '--owner-address']),
     recipientAddress: read(['--recipient', '--recipient-address']),
+    allowedRecipientAddresses,
     amountBaseUnits,
     idempotencyKey: read(['--idempotency-key']),
     paymaster,
   }
+}
+
+function readRepeated(argv: string[], flags: string[]): string[] {
+  const values: string[] = []
+  for (let i = 0; i < argv.length; i += 1) {
+    if (!flags.includes(argv[i]!)) continue
+    const value = argv[i + 1]
+    if (!value || value.startsWith('--')) {
+      throw new Error(`Missing ${flags[0]}.`)
+    }
+    values.push(value)
+  }
+  return values
 }
 
 const PULL_EVM_JSON_ALIASES: Record<
@@ -322,6 +351,12 @@ const PULL_EVM_JSON_ALIASES: Record<
     'recipient_evm_address',
     'recipient',
   ],
+  allowedRecipientAddresses: [
+    'allowedRecipientAddresses',
+    'allowed_recipient_addresses',
+    'allowedRecipients',
+    'allowed_recipients',
+  ],
   amountBaseUnits: [
     'amountBaseUnits',
     'amount_base_units',
@@ -338,12 +373,15 @@ export const PULL_EVM_HELP = `Usage:
     --token <usdc-or-usdt0> \\
     --owner <0x address> \\
     --recipient <0x address> \\
+    --allowed-recipient <0x address> \\
     --amount <base units> \\
     --idempotency-key <key>
   zappi-allowance-spender pull-evm --from-json [file|-]
 
 Pulls Base USDC or Plasma USDT0 with ERC-20 transferFrom from an allowance
 this machine's spender EVM address holds. Prints JSON with txHash and status.
+The recipient must be on --allowed-recipient. The chain cannot pin that
+recipient: a stolen spender seed can still transferFrom until revoke.
 
 Options:
   --from-json [file|-]  Read the pull from a JSON object instead of flags.
@@ -356,9 +394,9 @@ Options:
   -h, --help            Show this help.
 
 JSON keys may be camelCase or snake_case: chainId, tokenAddress, ownerAddress,
-recipientAddress, amountBaseUnits, idempotencyKey. ownerEvmAddress and
-recipientEvmAddress also work. Optional paymaster fields: rpcUrl, bundlerUrl,
-paymasterUrl, sponsorshipPolicyId.
+recipientAddress, allowedRecipientAddresses, amountBaseUnits, idempotencyKey.
+ownerEvmAddress and recipientEvmAddress also work. Optional paymaster fields:
+rpcUrl, bundlerUrl, paymasterUrl, sponsorshipPolicyId.
 `
 
 export function parsePullEvmJson(text: string): EvmAllowancePullInput {
@@ -399,6 +437,14 @@ export function parsePullEvmJson(text: string): EvmAllowancePullInput {
         'recipientAddress',
       ),
       'recipientAddress',
+    ),
+    allowedRecipientAddresses: jsonStringList(
+      pickAlias(
+        object,
+        PULL_EVM_JSON_ALIASES.allowedRecipientAddresses,
+        'allowedRecipientAddresses',
+      ),
+      'allowedRecipientAddresses',
     ),
     amountBaseUnits: jsonAmount(
       pickAlias(
