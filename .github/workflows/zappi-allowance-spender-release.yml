@@ -158,10 +158,20 @@ jobs:
           key2="$(zappi-allowance-spender pubkey | tr -d '\r')"
           test "$key2" = "$key"
           if zappi-allowance-spender pull-evm --chain-id 8453 --token 0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913 --owner 0x1111111111111111111111111111111111111111 --recipient 0x2222222222222222222222222222222222222222 --amount 1 >/tmp/pull-evm.out 2>/tmp/pull-evm.err; then
+            echo "pull-evm without --allowed-recipient should fail" >&2
+            exit 1
+          fi
+          grep -q -- '--allowed-recipient' /tmp/pull-evm.err
+          if zappi-allowance-spender pull-evm --chain-id 8453 --token 0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913 --owner 0x1111111111111111111111111111111111111111 --recipient 0x2222222222222222222222222222222222222222 --allowed-recipient 0x2222222222222222222222222222222222222222 --amount 1 >/tmp/pull-evm.out 2>/tmp/pull-evm.err; then
             echo "pull-evm without --idempotency-key should fail" >&2
             exit 1
           fi
           grep -q -- '--idempotency-key' /tmp/pull-evm.err
+          if zappi-allowance-spender pull-evm --chain-id 8453 --token 0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913 --owner 0x1111111111111111111111111111111111111111 --recipient 0x2222222222222222222222222222222222222222 --allowed-recipient 0x3333333333333333333333333333333333333333 --amount 1 --idempotency-key smoke-foreign >/tmp/pull-evm.out 2>/tmp/pull-evm.err; then
+            echo "pull-evm with a recipient Nest did not name should fail" >&2
+            exit 1
+          fi
+          grep -q -- 'not on the allowed payout set' /tmp/pull-evm.err
           EOF
 
       - name: Sign release artifacts
