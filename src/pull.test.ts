@@ -10,11 +10,34 @@ const ALLOWANCE = 'ab'.repeat(16)
 const OWNER = `02${'11'.repeat(32)}`
 const TOKEN = '22'.repeat(32)
 const RECEIVER = `03${'33'.repeat(32)}`
+const FOREIGN = `02${'44'.repeat(32)}`
+
+function grantWallet(
+  allowlist: string[],
+  extra: Partial<AllowancePullWallet> = {},
+): AllowancePullWallet {
+  return {
+    queryTokenAllowances: async () => [
+      {
+        allowancePayload: {
+          allowanceId: ALLOWANCE,
+          recipientAllowlist: allowlist,
+        },
+      },
+    ],
+    startAllowancePull: async () => ({
+      partialHash: 'aa',
+      prepared: { partialHash: 'aa' },
+    }),
+    commitAllowancePull: async () => ({ txId: 'bb'.repeat(32) }),
+    ...extra,
+  }
+}
 
 describe('pullAllowance', () => {
   it('starts and commits without a pot phrase', async () => {
     const calls: string[] = []
-    const wallet: AllowancePullWallet = {
+    const wallet = grantWallet([RECEIVER], {
       startAllowancePull: async (params) => {
         calls.push('start')
         assert.equal('phrase' in params, false)
@@ -26,7 +49,7 @@ describe('pullAllowance', () => {
         assert.deepEqual(prepared, { partialHash: 'aa' })
         return { txId: 'bb'.repeat(32) }
       },
-    }
+    })
     const result = await pullAllowance(wallet, {
       allowanceId: ALLOWANCE,
       ownerPublicKey: OWNER,
@@ -38,13 +61,57 @@ describe('pullAllowance', () => {
     assert.equal(result.txId, 'bb'.repeat(32))
   })
 
+  it('refuses an empty recipient list before the pull starts', async () => {
+    const calls: string[] = []
+    const wallet = grantWallet([], {
+      startAllowancePull: async () => {
+        calls.push('start')
+        return { partialHash: 'aa', prepared: { partialHash: 'aa' } }
+      },
+    })
+    await assert.rejects(
+      () =>
+        pullAllowance(wallet, {
+          allowanceId: ALLOWANCE,
+          ownerPublicKey: OWNER,
+          tokenIdentifier: TOKEN,
+          receiverPublicKey: RECEIVER,
+          tokenAmount: 1n,
+        }),
+      /empty recipient list/,
+    )
+    assert.deepEqual(calls, [])
+  })
+
+  it('refuses a well-formed receiver that is not on the grant', async () => {
+    const calls: string[] = []
+    const wallet = grantWallet([RECEIVER], {
+      startAllowancePull: async () => {
+        calls.push('start')
+        return { partialHash: 'aa', prepared: { partialHash: 'aa' } }
+      },
+    })
+    await assert.rejects(
+      () =>
+        pullAllowance(wallet, {
+          allowanceId: ALLOWANCE,
+          ownerPublicKey: OWNER,
+          tokenIdentifier: TOKEN,
+          receiverPublicKey: FOREIGN,
+          tokenAmount: 1n,
+        }),
+      /not on the allowance recipient list/,
+    )
+    assert.deepEqual(calls, [])
+  })
+
   it('surfaces an operator refusal', async () => {
-    const wallet: AllowancePullWallet = {
+    const wallet = grantWallet([RECEIVER], {
       startAllowancePull: async () => {
         throw new Error('token allowance has expired')
       },
       commitAllowancePull: async () => ({ txId: 'nope' }),
-    }
+    })
     await assert.rejects(
       () =>
         pullAllowance(wallet, {

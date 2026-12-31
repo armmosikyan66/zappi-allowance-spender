@@ -16,6 +16,7 @@ export interface EvmAllowancePullInput {
   tokenAddress: string
   ownerAddress: string
   recipientAddress: string
+  allowedRecipientAddresses: string[]
   amountBaseUnits: bigint
   idempotencyKey: string
   paymaster?: EvmPaymasterConfig
@@ -65,6 +66,19 @@ export function validateEvmAllowancePull(
     input.recipientAddress,
     'recipientAddress',
   )
+  const allowedRecipientAddresses = readAllowedRecipients(
+    input.allowedRecipientAddresses,
+  )
+  if (
+    !allowedRecipientAddresses.some(
+      (allowed) =>
+        normalizeAddress(allowed) === normalizeAddress(recipientAddress),
+    )
+  ) {
+    throw new Error(
+      'This recipient is not on the allowed payout set for this pull.',
+    )
+  }
   if (input.amountBaseUnits < 1n) {
     throw new Error('Amount must be greater than zero.')
   }
@@ -80,10 +94,28 @@ export function validateEvmAllowancePull(
     tokenAddress: chain.tokenAddress,
     ownerAddress,
     recipientAddress,
+    allowedRecipientAddresses,
     amountBaseUnits: input.amountBaseUnits,
     idempotencyKey,
     paymaster: input.paymaster,
   }
+}
+
+/**
+ * ERC-20 approve cannot pin the recipient. The chain will still
+ * transferFrom to any address until revoke. This check only refuses a
+ * recipient Nest did not name for this pull. A stolen spender seed can
+ * still move the on-chain allowance until the owner revokes it.
+ */
+function readAllowedRecipients(value: string[] | undefined): string[] {
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new Error(
+      'allowedRecipientAddresses must name at least one 0x recipient.',
+    )
+  }
+  return value.map((entry, index) =>
+    assertEvmAddress(entry, `allowedRecipientAddresses[${index}]`),
+  )
 }
 
 /**

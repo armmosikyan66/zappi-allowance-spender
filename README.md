@@ -54,6 +54,7 @@ zappi-allowance-spender pull-evm \
   --token 0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913 \
   --owner <0x owner> \
   --recipient <0x recipient> \
+  --allowed-recipient <0x recipient> \
   --amount <base units> \
   --idempotency-key <key>
 ```
@@ -68,9 +69,9 @@ echo '{"allowance_id":"...","owner_public_key":"...","token_identifier":"...","r
 
 `--from-json [file|-]` reads a JSON object from a file, or from stdin when the value is `-` or left out. Keys may be camelCase or snake_case: `allowanceId`, `ownerPublicKey`, `tokenIdentifier`, `receiverPublicKey`, and `amount` (`tokenAmount` also works). The amount is a whole number of token units, written as a string or a number. Do not combine `--from-json` with the other pull flags. `zappi-allowance-spender pull --help` lists all of this.
 
-`pubkey` creates the spender the first time and prints the 33-byte Spark public key. `pubkey --json`, `status`, and `init` print JSON with `spenderPublicKey` and `spenderEvmAddress`. The EVM address is derived at `m/44'/60'/0'/0/0` from the same sealed seed. `pull` spends a Spark allowance that key already holds. Amount is a whole number of token units. `pull` prints a transaction id.
+`pubkey` creates the spender the first time and prints the 33-byte Spark public key. `pubkey --json`, `status`, and `init` print JSON with `spenderPublicKey` and `spenderEvmAddress`. The EVM address is derived at `m/44'/60'/0'/0/0` from the same sealed seed. `pull` spends a Spark allowance that key already holds. Amount is a whole number of token units. `pull` prints a transaction id. The spender reads the grant and refuses an empty recipient list, and refuses a receiver that is not on that list.
 
-`pull-evm` spends a Base USDC (`8453`) or Plasma USDT0 (`9745`) ERC-20 allowance. It checks that `allowance(owner, spender)` is non-zero, then submits `transferFrom` through a sponsored ERC-4337 paymaster (Candide v4 by default) so the spender EOA does not need ETH. It prints JSON with `txHash` and `status`. `--from-json` works the same way as Spark `pull`. Optional `--bundler-url`, `--paymaster-url`, `--rpc-url`, and `--sponsorship-policy-id` override the defaults. Environment overrides: `ZAPPI_EVM_BUNDLER_URL`, `ZAPPI_EVM_PAYMASTER_URL`, `ZAPPI_EVM_RPC_URL`, `ZAPPI_EVM_SPONSORSHIP_POLICY_ID`.
+`pull-evm` spends a Base USDC (`8453`) or Plasma USDT0 (`9745`) ERC-20 allowance. It checks that `allowance(owner, spender)` is non-zero, then submits `transferFrom` through a sponsored ERC-4337 paymaster (Candide v4 by default) so the spender EOA does not need ETH. The recipient must be on `--allowed-recipient` (or `allowedRecipientAddresses` in JSON). The chain cannot pin that recipient. A stolen spender seed can still `transferFrom` until the owner revokes. It prints JSON with `txHash` and `status`. `--from-json` works the same way as Spark `pull`. Optional `--bundler-url`, `--paymaster-url`, `--rpc-url`, and `--sponsorship-policy-id` override the defaults. Environment overrides: `ZAPPI_EVM_BUNDLER_URL`, `ZAPPI_EVM_PAYMASTER_URL`, `ZAPPI_EVM_RPC_URL`, `ZAPPI_EVM_SPONSORSHIP_POLICY_ID`.
 
 The seal lives in `~/.zappi-allowance-spender` (`phrase.enc` and `unwrap.key`, directory mode `0700`, files mode `0600`). The binary is installed under `bin/<version>/<target>/` in that directory and does not overwrite the seal. `~/.local/bin/zappi-allowance-spender` execs that binary. Set `ZAPPI_ALLOWANCE_SPENDER_DIR` to use another directory.
 
