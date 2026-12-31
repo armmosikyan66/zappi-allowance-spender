@@ -8,7 +8,8 @@
  * Checks `version`, then `pubkey` (Spark wallet init, no Zappi API).
  * Also checks `pubkey --json` and `status` print `spenderEvmAddress`,
  * that a later `pubkey` keeps the same seal, and that `pull-evm` refuses
- * a missing `--idempotency-key`.
+ * a missing `--allowed-recipient`, a missing `--idempotency-key`, and a
+ * recipient that is not on `--allowed-recipient`.
  * Set ZAPPI_ALLOWANCE_SPENDER_SMOKE_SPARK=0 to skip pubkey.
  * HOME and ZAPPI_ALLOWANCE_SPENDER_DIR point at a scratch directory.
  */
@@ -128,19 +129,33 @@ try {
     if (phraseHashAfter !== phraseHash || unwrapHashAfter !== unwrapHash) {
       throw new Error('the sealed seed files changed after pubkey --json and status')
     }
+    const pullEvmBase = [
+      'pull-evm',
+      '--chain-id',
+      '8453',
+      '--token',
+      '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
+      '--owner',
+      '0x1111111111111111111111111111111111111111',
+      '--recipient',
+      '0x2222222222222222222222222222222222222222',
+      '--amount',
+      '1',
+    ]
+    const missingAllowed = await run(pullEvmBase, home, 30000)
+    if (
+      missingAllowed.code === 0 ||
+      !/--allowed-recipient/.test(missingAllowed.stderr)
+    ) {
+      throw new Error(
+        `pull-evm without --allowed-recipient should fail: ${missingAllowed.stderr.trim()}`,
+      )
+    }
     const missingKey = await run(
       [
-        'pull-evm',
-        '--chain-id',
-        '8453',
-        '--token',
-        '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
-        '--owner',
-        '0x1111111111111111111111111111111111111111',
-        '--recipient',
+        ...pullEvmBase,
+        '--allowed-recipient',
         '0x2222222222222222222222222222222222222222',
-        '--amount',
-        '1',
       ],
       home,
       30000,
@@ -150,8 +165,27 @@ try {
         `pull-evm without --idempotency-key should fail: ${missingKey.stderr.trim()}`,
       )
     }
+    const foreignRecipient = await run(
+      [
+        ...pullEvmBase,
+        '--allowed-recipient',
+        '0x3333333333333333333333333333333333333333',
+        '--idempotency-key',
+        'smoke-foreign',
+      ],
+      home,
+      30000,
+    )
+    if (
+      foreignRecipient.code === 0 ||
+      !/not on the allowed payout set/.test(foreignRecipient.stderr)
+    ) {
+      throw new Error(
+        `pull-evm with a recipient Nest did not name should fail: ${foreignRecipient.stderr.trim()}`,
+      )
+    }
     console.log(
-      `smoke: ${pkg.version} version, pubkey, spenderEvmAddress, seal, and pull-evm key ok`,
+      `smoke: ${pkg.version} version, pubkey, spenderEvmAddress, seal, and pull-evm recipient checks ok`,
     )
   }
 } catch (error) {
